@@ -1,0 +1,33 @@
+# Look of the professional version: one dark-blue theme with modern, clean typography.
+# This file only changes colours and fonts. It does not change any number.
+
+[theme]
+base = "dark"
+primaryColor = "#4c8dff"
+backgroundColor = "#0a1730"
+secondaryBackgroundColor = "#14294f"
+textColor = "#e8eef8"
+linkColor = "#8cb6ff"
+borderColor = "#1d3560"
+showWidgetBorder = true
+baseRadius = "0.6rem"
+buttonRadius = "0.6rem"
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap, sans-serif"
+headingFont = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap, sans-serif"
+codeFont = "JetBrains Mono:https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap, monospace"
+codeBackgroundColor = "#14294f"
+baseFontSize = 14
+headingFontSizes = ["1.75rem", "1.3rem", "1.1rem", "1rem", "0.9rem", "0.8rem"]
+greenColor = "#3ccf91"
+redColor = "#ff7a85"
+blueColor = "#4c8dff"
+dataframeHeaderBackgroundColor = "#14294f"
+chartCategoricalColors = ["#4f8fdc", "#c48a26", "#1ea58c"]
+
+[theme.sidebar]
+backgroundColor = "#07122a"
+secondaryBackgroundColor = "#10224a"
+borderColor = "#1a2f58"
+
+[client]
+toolbarMode = "minimal"
