@@ -21,7 +21,11 @@ NAVY = {
     "pos_soft": "rgba(60, 207, 145, 0.13)", "neg_soft": "rgba(255, 122, 133, 0.13)",
     "warn_bg": "rgba(227, 165, 59, 0.10)", "warn_rule": "#e3a53b",
     "surface": "#0f2142",
-    "series": {"Trend strategy": "#4f8fdc", "Static 80/20": "#c48a26", "SPY": "#1ea58c"},
+    "series": {"Trend strategy": "#4f8fdc", "Static 80/20": "#c48a26", "SPY": "#1ea58c",
+               # Strategy lab: the user's variant (magenta) is only drawn with the blue and amber lines
+               "Your variant": "#e24d8b", "Notebook strategy": "#4f8fdc"},
+    # monthly-returns heatmap: red (loss) -> neutral (about 0) -> blue (gain)
+    "div_neg": "#d94a55", "div_mid": "#283246", "div_pos": "#3d7fe0",
     # notebook section 4.1 order: SPY, EFA, EEM, IEF, GLD, T-bills
     "holdings": ["#2a62c9", "#6aa0f0", "#b8d2f8", "#22a68d", "#d6a73a", "#4b5f86"],
 }
@@ -167,6 +171,17 @@ section[data-testid="stSidebar"] .sb-group {{ font-size: 10.5px; font-weight: 70
   color: #7fa6e8; margin: 16px 0 -4px; padding-top: 12px; border-top: 1px solid var(--line); }}
 section[data-testid="stSidebar"] label p {{ font-size: 13px; }}
 .stDownloadButton button, .stButton button {{ font-size: 12.5px; border-radius: 10px; }}
+
+/* controls inside cards (Strategy lab, Monte Carlo) */
+div[class*="st-key-card"] label p {{ font-size: 12.5px; color: var(--muted); font-weight: 600; }}
+.fs-sub-h {{ font-size: 10.5px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #7fa6e8;
+  margin: 10px 0 -2px; padding-top: 12px; border-top: 1px solid var(--line); }}
+.fs-inline {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 12.5px; color: var(--muted); }}
+.fs-chip {{ display: inline-block; padding: 3px 10px; border-radius: 999px; background: var(--card2); border: 1px solid var(--line);
+  color: var(--ink); font-weight: 600; font-size: 12px; }}
+.fs-chip.warn {{ border-color: rgba(227, 165, 59, 0.55); background: var(--warn-bg); }}
+.fs-tag {{ display: inline-block; font-size: 10px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; padding: 2px 8px;
+  border-radius: 999px; color: #9cc0ff; background: var(--accent-soft); margin-left: 8px; vertical-align: 2px; }}
 </style>"""
 
 
@@ -358,3 +373,99 @@ def exposure_chart(exposure, p, height=320):
                  alt.Tooltip("Weight:Q", format=".1%")],
     )
     return style(area, p, height)
+
+
+# ---------------------------------------------------------------------------
+# Charts for the extra analyses (Strategy lab, tail risk, monthly returns, Monte Carlo)
+# ---------------------------------------------------------------------------
+def heatmap(grid, p, diff=False):
+    """Monthly returns: one row per year, one column per month, plus the year's compounded return.
+    Red = loss, blue = gain, neutral = about zero; every cell also shows its value, so colour is never
+    the only cue. The Year column has its own, wider colour scale."""
+    long = grid.rename_axis("Row").reset_index().melt("Row", var_name="Month", value_name="Return").dropna()
+    long["Row"] = long["Row"].astype(str)
+    long["Label"] = long["Return"].map(lambda v: fmt(v, "{:+.1%}" if diff else "{:.1%}"))
+    order = list(grid.columns)
+    x = alt.X("Month:N", sort=order, title=None,
+              axis=alt.Axis(orient="top", labelAngle=0, labelFontWeight=600, ticks=False, domain=False),
+              scale=alt.Scale(paddingInner=0.08))
+    y = alt.Y("Row:N", sort=list(map(str, grid.index)), title=None,
+              axis=alt.Axis(ticks=False, domain=False, labelFontWeight=600))
+    tip = [alt.Tooltip("Row:N", title="Year"), alt.Tooltip("Month:N"), alt.Tooltip("Return:Q", format="+.2%" if diff else ".2%")]
+
+    def scale(lim):
+        return alt.Scale(domain=[-lim, 0, lim], range=[p["div_neg"], p["div_mid"], p["div_pos"]], clamp=True,
+                         interpolate="lab")
+
+    months = long[long["Month"] != "Year"]
+    years = long[long["Month"] == "Year"]
+    m_lim = 0.03 if diff else 0.06
+    y_lim = 0.10 if diff else 0.25
+    cells = alt.Chart(months).mark_rect(cornerRadius=3).encode(
+        x=x, y=y, color=alt.Color("Return:Q", scale=scale(m_lim), legend=None), tooltip=tip)
+    totals = alt.Chart(years).mark_rect(cornerRadius=3, stroke=p["line_strong"], strokeWidth=1).encode(
+        x=x, y=y, color=alt.Color("Return:Q", scale=scale(y_lim), legend=None), tooltip=tip)
+    m_text = alt.Chart(months).mark_text(fontSize=11, color=p["ink"]).encode(x=x, y=y, text="Label:N", tooltip=tip)
+    y_text = alt.Chart(years).mark_text(fontSize=11, color="#ffffff", fontWeight=700).encode(
+        x=x, y=y, text="Label:N", tooltip=tip)
+    chart = alt.layer(cells, totals, m_text, y_text).resolve_scale(color="independent")
+    return style(chart, p, 25 * len(grid))
+
+
+def histogram(df, p, x_title, x_format, rules=(), height=300, y_title="Share of months"):
+    """Overlaid step histograms (one line per series, the first one lightly filled).
+    df: columns 'Bin' (bin centre), 'Share', 'Series'. rules: (value, label, colour) vertical markers."""
+    order = list(dict.fromkeys(df["Series"]))
+    color = alt.Color("Series:N", scale=alt.Scale(domain=order, range=[p["series"][c] for c in order]),
+                      legend=alt.Legend(symbolType="stroke"))
+    x = alt.X("Bin:Q", title=x_title, axis=alt.Axis(format=x_format, tickCount=8), scale=alt.Scale(zero=False, nice=False))
+    y = alt.Y("Share:Q", title=y_title, axis=alt.Axis(format=".0%", tickCount=5))
+    tip = [alt.Tooltip("Series:N", title="Portfolio"), alt.Tooltip("Bin:Q", title="Around", format=x_format),
+           alt.Tooltip("Share:Q", title=y_title, format=".1%")]
+    first = df[df["Series"] == order[0]]
+    area = alt.Chart(first).mark_area(interpolate="step", opacity=0.22, color=p["series"][order[0]]).encode(x=x, y=y)
+    lines = alt.Chart(df).mark_line(interpolate="step", strokeWidth=2).encode(x=x, y=y, color=color)
+    points = alt.Chart(df).mark_point(size=90, opacity=0).encode(x=x, y=y, tooltip=tip)
+    layers = [area, lines, points]
+    for i, (value, label, col) in enumerate(sorted(rules, key=lambda r: r[0])):
+        r = pd.DataFrame({"x": [value], "label": [label]})
+        layers.append(alt.Chart(r).mark_rule(color=col, strokeDash=[4, 3], strokeWidth=1.5).encode(
+            x="x:Q", tooltip=[alt.Tooltip("label:N", title="Marker"), alt.Tooltip("x:Q", title="Value", format=x_format)]))
+        # labels on separate lines (lowest value at the top), right of their line, so they never overlap
+        layers.append(alt.Chart(r).mark_text(align="left", dx=5, fontSize=11, fontWeight=600, color=p["ink"]).encode(
+            x="x:Q", y=alt.value(8 + 15 * i), text="label:N"))
+    return style(alt.layer(*layers), p, height)
+
+
+def fan_chart(bands, medians, invested, p, name, height=380):
+    """Monte Carlo fan (Lecture 5): the 5th-95th and 25th-75th percentile bands of one portfolio's wealth,
+    the median of every portfolio, and the money invested (dashed).
+    bands: DataFrame indexed by year with columns p5, p25, p50, p75, p95 (the chosen portfolio);
+    medians: DataFrame indexed by year, one column per portfolio; invested: Series indexed by year."""
+    c = p["series"][name]
+    b = bands.rename_axis("Years").reset_index()
+    x = alt.X("Years:Q", title="Years from today", axis=alt.Axis(format="d", tickMinStep=1))
+    money = alt.Axis(format="$,.0f", tickCount=6)
+    outer = alt.Chart(b).mark_area(color=c, opacity=0.16).encode(
+        x=x, y=alt.Y("p5:Q", title="Value of the account", axis=money), y2="p95:Q")
+    inner = alt.Chart(b).mark_area(color=c, opacity=0.32).encode(x=x, y="p25:Q", y2="p75:Q")
+    order = list(medians.columns)
+    long = medians.rename_axis("Years").reset_index().melt("Years", var_name="Portfolio", value_name="Median")
+    color = alt.Color("Portfolio:N", scale=alt.Scale(domain=order, range=[p["series"][k] for k in order]),
+                      legend=alt.Legend(symbolType="stroke", title=None))
+    lines = alt.Chart(long).mark_line(strokeWidth=2).encode(
+        x=x, y=alt.Y("Median:Q", axis=money), color=color,
+        strokeWidth=alt.condition(alt.datum.Portfolio == name, alt.value(2.6), alt.value(1.6)))
+    inv = invested.rename("Invested").rename_axis("Years").reset_index()
+    inv_line = alt.Chart(inv).mark_line(color=p["muted"], strokeDash=[5, 4], strokeWidth=1.5).encode(x=x, y="Invested:Q")
+    wide = b.merge(medians.add_prefix("Median · ").rename_axis("Years").reset_index(), on="Years").merge(inv, on="Years")
+    hover = alt.selection_point(nearest=True, on="pointerover", fields=["Years"], empty=False, clear="pointerout")
+    tip = ([alt.Tooltip("Years:Q", title="Years from today", format=".2f")]
+           + [alt.Tooltip(f"{k}:Q", title=f"{name}: {t}", format="$,.0f") for k, t in
+              [("p95", "95th pct"), ("p75", "75th pct"), ("p50", "median"), ("p25", "25th pct"), ("p5", "5th pct")]]
+           + [alt.Tooltip(field=f"Median · {k}", type="quantitative", title=f"{k}: median", format="$,.0f")
+              for k in order if k != name]
+           + [alt.Tooltip("Invested:Q", title="Money invested", format="$,.0f")])
+    rule = alt.Chart(wide).mark_rule(color=p["faint"]).encode(
+        x="Years:Q", opacity=alt.condition(hover, alt.value(0.8), alt.value(0)), tooltip=tip).add_params(hover)
+    return style(alt.layer(outer, inner, inv_line, lines, rule), p, height)
